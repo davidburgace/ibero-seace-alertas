@@ -927,19 +927,21 @@ export function crearApiExpediente({ proyectoDelUsuario, leerCodigos, cargarRegi
   async function copiarFotosAlSustento(p, cod, fotos, fecha) {
     const out = { copiadas: 0, fallidas: 0 };
     const bucket = supabase.storage.from(BUCKET_EXPEDIENTE);
-    for (const [n, f] of fotos.entries()) {
+    // De a cinco: una ficha puede traer cientos de fotos y la aprobación espera a que terminen
+    const copiar = async (f, n) => {
       const ext = f.ruta.split('.').pop(), destino = `${p.id}/${nombreSeguro(cod)}/${Date.now()}_campo_${f.id}.${ext}`;
       const { error: eCp } = await bucket.copy(f.ruta, destino);
-      if (eCp) { console.error('[EXPEDIENTE] Foto de campo no copiada:', eCp.message); out.fallidas++; continue; }
+      if (eCp) { console.error('[EXPEDIENTE] Foto de campo no copiada:', eCp.message); out.fallidas++; return; }
       const lugar = lugarFoto(f), detalle = [f.aula == null ? null : f.muestra, f.tomada_en ? 'tomada el ' + String(f.tomada_en).slice(0, 10).split('-').reverse().join('/') : null,
         f.lat != null ? `${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}` : null, f.subido_por_email].filter(Boolean).join(' · ');
       const { error } = await supabase.from('ioarr_expediente_archivos').insert({
         proyecto_id: p.id, cod_local: cod, tipo: 'foto', nombre_archivo: `Foto ${n + 1} - ${nombreSeguro(lugar)}.${ext}`, ruta: destino, mime: f.mime, tamano: f.tamano,
         descripcion: texto(`Ficha en la app: ${lugar}${detalle ? ' · ' + detalle : ''}`, 300), subido_por: null
       });
-      if (error) { console.error('[EXPEDIENTE] Foto de campo no registrada:', error.message); await borrarDelBucket([destino]); out.fallidas++; continue; }
+      if (error) { console.error('[EXPEDIENTE] Foto de campo no registrada:', error.message); await borrarDelBucket([destino]); out.fallidas++; return; }
       out.copiadas++;
-    }
+    };
+    for (let i = 0; i < fotos.length; i += 5) await Promise.all(fotos.slice(i, i + 5).map((f, k) => copiar(f, i + k)));
     return out;
   }
   // El PDF de la ficha aprobada queda en el sustento del local como acta de verificación

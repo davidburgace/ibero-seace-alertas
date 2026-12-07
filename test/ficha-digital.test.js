@@ -12,7 +12,7 @@ import { accesoFicha, fichasDelUsuario, abrirFichaCampo, guardarBorradorFicha, e
 import { politicaSelector } from '../src/selector-ioarr/csp.js';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { generarFichaPdf } from '../src/selector-ioarr/ficha.js';
-import { avisosFirmas, pdfFichaLlena, rutaFirma } from '../src/selector-ioarr/ficha-digital.js';
+import { avisosFirmas, pdfFichaLlena, rutaFirma, rutasFotosPdf, MAX_FOTOS_FICHA } from '../src/selector-ioarr/ficha-digital.js';
 import { subirFirmaFicha, borrarFirmaFicha, leerImagenFirma, pdfFichaCampo } from '../src/selector-ioarr/campo.js';
 
 const leer = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
@@ -409,6 +409,17 @@ test('PDF desde campo: con las fotos y firmas del bucket; sin ficha guardada, 40
   // Sin las migraciones 024 y 025 el PDF sale igual, sin fotos ni firmas
   const viejo = sbFalso({ sinFotos: true, sinFirmas: true, fichas: [{ codigo_local: COD_U, estado: 'borrador', datos: FORM }] });
   assert.ok((await textoPdf((await pdfFichaLlena(viejo, UUID, COD_U, modeloFicha(D, C, iU, META), { datos: FORM, estado: 'borrador' })))).includes('Sin fotos tomadas en la app'));
+});
+
+test('fotos de colegios grandes: 500 por ficha y, si pesan mucho, el PDF usa las miniaturas', () => {
+  assert.ok(MAX_FOTOS_FICHA >= 500, 'un colegio de más de 50 aulas necesita varias fotos por aula');
+  const foto = (i, kb, mini = true) => ({ ruta: `f${i}.jpg`, ruta_mini: mini ? `f${i}_mini.jpg` : null, tamano: kb * 1024 });
+  assert.deepEqual(rutasFotosPdf([foto(1, 200), foto(2, 200)]), ['f1.jpg', 'f2.jpg'], 'pocas fotos: completas');
+  const muchas = Array.from({ length: 150 }, (_, i) => foto(i, 200));
+  assert.ok(rutasFotosPdf(muchas).every((r, i) => r === `f${i}_mini.jpg`), '150 fotos de 200 KB no caben en los 15 MB del bucket');
+  assert.equal(rutasFotosPdf([...muchas, foto('x', 200, false)]).at(-1), 'fx.jpg', 'sin miniatura, la completa');
+  const exp = leer('src/selector-ioarr/expediente.js');
+  assert.match(exp, /i \+= 5\) await Promise\.all\(fotos\.slice\(i, i \+ 5\)/, 'las fotos se copian al sustento de a cinco');
 });
 
 test('migración 025, acta al aprobar y páginas', () => {
