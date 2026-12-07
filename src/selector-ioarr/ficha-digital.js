@@ -133,7 +133,8 @@ export async function guardarFichaDigital(sb, proyectoId, cod, cambios) {
 // ─── Fotos de la ficha (migración 024, tabla campo_fichas_fotos) ─────────────
 // Se toman en el celular (campo-ficha.js), que las reduce, les pone el sello y arma
 // una miniatura. Archivos en el bucket del expediente, en campo/<proyecto>/<local>/.
-export const MAX_FOTOS_FICHA = 150;
+// Un colegio grande pasa de 50 aulas: fachada, vista de cada aula y detalle de los muebles malos
+export const MAX_FOTOS_FICHA = 500;
 export const MAX_FOTO = 15 * 1024 * 1024;   // el límite del bucket
 export const AVISO_MIGRACION_FOTOS = 'Para tomar fotos en la ficha falta ejecutar supabase/migrations/024_campo_fichas_fotos.sql en Supabase';
 export const MIMES_FOTO = ['image/jpeg', 'image/png', 'image/webp'];
@@ -234,6 +235,13 @@ async function bajar(sb, ruta) {
   if (error || !data) return null;
   return Buffer.from(await data.arrayBuffer());
 }
+// El PDF de la ficha aprobada se guarda en el bucket (15 MB por archivo): si las fotos completas
+// no caben, el panel usa las miniaturas (las fotos completas igual van al sustento del local).
+export const PESO_FOTOS_PDF = 10 * 1024 * 1024;
+export function rutasFotosPdf(fotos, max = PESO_FOTOS_PDF) {
+  const peso = fotos.reduce((s, f) => s + (Number(f.tamano) || 0), 0);
+  return fotos.map(f => peso > max && f.ruta_mini ? f.ruta_mini : f.ruta);
+}
 /**
  * PDF con lo llenado, las fotos y las firmas.
  * @param F      modeloFicha del local
@@ -246,8 +254,8 @@ export async function pdfFichaLlena(sb, proyectoId, cod, F, ficha) {
     leerFirmas(sb, proyectoId, cod).catch(e => { if (faltaMigracion(e)) return []; throw e; })
   ]);
   // Las fotos de a cuatro, para no pedir todas a la vez al bucket
-  const buffers = [];
-  for (let i = 0; i < fotos.length; i += 4) buffers.push(...await Promise.all(fotos.slice(i, i + 4).map(f => bajar(sb, f.ruta))));
+  const rutas = rutasFotosPdf(fotos), buffers = [];
+  for (let i = 0; i < fotos.length; i += 4) buffers.push(...await Promise.all(rutas.slice(i, i + 4).map(r => bajar(sb, r))));
   const panel = panelFotos(fotos);
   const llena = {
     datos: limpiarFormulario(ficha.datos), estado: ficha.estado, por: ficha.por, enviada_en: ficha.enviada_en, revisada_en: ficha.revisada_en,
