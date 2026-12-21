@@ -424,3 +424,29 @@ test('los exportables de una IOARR no arrastran referencias de otros proyectos, 
     assert.doesNotMatch(t, /\b(inicial|secundaria)\b/i, `${doc}: otro nivel en la IOARR de Primaria`);
   }
 });
+
+test('aula que no figura en el censo: entra al costo (también su Regular) y lleva sus lotes en la ficha de activos', () => {
+  const P = limpiarParams({ escenario: 'malo_regular', pctRegular: 50 });
+  const x0 = ioarr('P', {}, P);
+  // Sillas del local = censo + el aula agregada (4 malas, 6 regulares de 15 años y 2 sin antigüedad)
+  const filas = [{ k: 'silla', b: 3, r: 6, m: 4, antig: 15, patrimonial: 'X-1' }, { k: 'silla', b: 0, r: 2, m: 0 }];
+  const conAula = l => {
+    const i = D.locs.findIndex(z => z[0] === l.cod), j = D.locAul[i].length, d = l.diag[1];
+    return { j, inv: { [l.cod]: { bienes: { silla: { b: d.b + 3, r: d.r + 8, m: d.m + 4 } }, verif: { silla: { mv: 4, mc: d.m } },
+      ficha: { aulas: { [j]: { nivel: 'P', extra: { modular: D.svcs[x0.D.locSvc[i][0]][0], grado: '2.° grado', seccion: 'C' }, filas } } } } } };
+  };
+  // Un local donde el tope de matrícula no recorta lo que se agrega
+  const l = x0.R.locales.find(y => { const { inv } = conAula(y); return ioarr('P', inv, P).R.locales.find(z => z.cod === y.cod).rep[1] > y.rep[1]; });
+  assert.ok(l, 'hay un local sin tope');
+  const { j, inv } = conAula(l), x = ioarr('P', inv, P), lx = x.R.locales.find(y => y.cod === l.cod);
+  // Regular a reponer del aula agregada: 6 con vida útil cumplida + 50 % de 2 sin antigüedad = 7; Malo 4
+  assert.equal(lx.rep[1] - l.rep[1], 11);
+  const F = fichaActivos({ x, P, datos: {}, anioRef: 2026 });
+  const ex = F.filas.filter(f => f.cod === l.cod && f.bien === 'silla' && /no figura en el censo/.test(f.ambiente));
+  assert.deepEqual(ex.map(f => [f.estado, f.cantidad, f.grado, f.seccion, f.patrimonial]), [['Malo', 4, '2.° grado', 'C', 'X-1'], ['Regular', 6, '2.° grado', 'C', 'X-1'], ['Regular', 1, '2.° grado', 'C', '']]);
+  assert.equal(ex[0].ambiente, `Aula ${j + 1} (no figura en el censo)`);
+  assert.equal(F.totales.cantidad, x.R.totales.rep);
+  // En otra IOARR (otro nivel) no se cuenta
+  const xs = ioarr('S', inv, P);
+  assert.ok(!fichaActivos({ x: xs, P, datos: {}, anioRef: 2026 }).filas.some(f => /no figura en el censo/.test(f.ambiente)));
+});

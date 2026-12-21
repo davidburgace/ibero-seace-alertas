@@ -9,6 +9,7 @@
 // ============================================================================
 
 import { ITEMS, TALLAS, NIVN, tallasDeAula, regularAReponer } from './calculo.js';
+import { aulasExtra } from './costos.js';
 
 export const PENDIENTE_CAMPO = 'Pendiente de verificación en campo';
 const NOMBRE_BIEN = Object.fromEntries(ITEMS.map(x => [x.k, x.n]));
@@ -60,6 +61,22 @@ export function fichaActivos({ x, P = {}, datos = {}, anioRef }) {
       if (!rep) return;
       const lotes = [];
       const push = o => { if (o.cantidad > 0) lotes.push({ cod: l.cod, colegio: l.nom, nivel: NIVN[x.nivel] || '', bien: it.k, unidad: it.u, ...o }); };
+      // Un lote por fila de la ficha: cada una con su código patrimonial, antigüedad y observación.
+      // Regular («Malo + % de Regular»): con antigüedad ≥ umbral, todo; sin antigüedad, el % del aula
+      // repartido entre esas filas; con antigüedad menor, nada (igual que en el costo).
+      const lotesFicha = (fk, comun, pct, origen = 'Verificado en campo (ficha)') => {
+        let est = esc === 'malo_regular' ? regularAReponer(fk.filter(f => f.antig == null).reduce((a, f) => a + f.r, 0), pct) : 0;
+        for (const f of fk) {
+          let reg = 0;
+          if (esc === 'malo_regular') {
+            if (f.antig == null) { reg = Math.min(f.r, est); est -= reg; } else if (f.antig >= umbral) reg = f.r;
+          }
+          const dato = { ...comun, denom_existente: NOMBRE_BIEN[it.k], patrimonial: f.patrimonial || '', antiguedad: f.antig ?? null,
+            antig_origen: f.antig != null ? (f.estimada ? 'ficha (rango, estimada)' : 'ficha') : '', origen, obs: f.obs || '', baja: f.baja || '' };
+          push({ ...dato, estado: 'Malo', cantidad: f.m });
+          push({ ...dato, estado: 'Regular', cantidad: reg });
+        }
+      };
       const corregido = fila?.bienes?.[it.k] && !fila?.verif?.[it.k];
       if (corregido) {
         // Corrección a mano por local: no hay lotes por aula ni código patrimonial
@@ -75,22 +92,8 @@ export function fichaActivos({ x, P = {}, datos = {}, anioRef }) {
           const a = base.aulas[ai], nivel = base.svcs[a[1]][2], pct = C.pctNiv?.[nivel] ?? C.pctRegular ?? 100;
           const comun = { ambiente: textoAmbiente(a), grado: a[5] || '', seccion: a[6] || '', denom_nueva: nuevo(t, nivel, a[5]) };
           const fk = (ficha?.aulas?.[j]?.filas || []).filter(f => f.k === it.k && f.b != null);
-          if (fk.length) {
-            // Un lote por fila de la ficha: cada una con su código patrimonial, antigüedad y observación.
-            // Regular («Malo + % de Regular»): con antigüedad ≥ umbral, todo; sin antigüedad, el % del aula
-            // repartido entre esas filas; con antigüedad menor, nada (igual que en el costo).
-            let est = esc === 'malo_regular' ? regularAReponer(fk.filter(f => f.antig == null).reduce((a, f) => a + f.r, 0), pct) : 0;
-            for (const f of fk) {
-              let reg = 0;
-              if (esc === 'malo_regular') {
-                if (f.antig == null) { reg = Math.min(f.r, est); est -= reg; } else if (f.antig >= umbral) reg = f.r;
-              }
-              const dato = { ...comun, denom_existente: NOMBRE_BIEN[it.k], patrimonial: f.patrimonial || '', antiguedad: f.antig ?? null,
-                antig_origen: f.antig != null ? (f.estimada ? 'ficha (rango, estimada)' : 'ficha') : '', origen: 'Verificado en campo (ficha)', obs: f.obs || '', baja: f.baja || '' };
-              push({ ...dato, estado: 'Malo', cantidad: f.m });
-              push({ ...dato, estado: 'Regular', cantidad: reg });
-            }
-          } else {
+          if (fk.length) lotesFicha(fk, comun, pct);
+          else {
             const m = C.A.m[t][ai], reg = Math.max(0, C.A.rep[t][ai] - m);
             const adq = fila?.adquisicion?.[it.k];
             const den = st => it.k === 'mesa' && mesasDelCenso(a, P, st).length ? `${NOMBRE_BIEN.mesa} (censo: ${mesasDelCenso(a, P, st).join(', ')})` : NOMBRE_BIEN[it.k];
@@ -99,6 +102,12 @@ export function fichaActivos({ x, P = {}, datos = {}, anioRef }) {
             else { push({ ...dato, denom_existente: den('m'), estado: 'Malo', cantidad: m }); push({ ...dato, denom_existente: den('r'), estado: 'Regular', cantidad: reg }); }
           }
         });
+        // Aulas que no figuran en el censo (las agregó el supervisor en la ficha)
+        for (const a of aulasExtra(ficha, x.nivel || null)) {
+          const fk = a.filas.filter(f => f.k === it.k && f.b != null);
+          if (fk.length) lotesFicha(fk, { ambiente: `Aula ${a.j + 1} (no figura en el censo)`, grado: a.extra.grado || '', seccion: a.extra.seccion || '', denom_nueva: nuevo(t, a.nivel, a.extra.grado || '') },
+            C.pctNiv?.[a.nivel] ?? C.pctRegular ?? 100, 'Verificado en campo (ficha, aula que no figura en el censo)');
+        }
       }
       // Que la ficha cuadre con el metrado del costo
       const suma = lotes.reduce((s, f) => s + f.cantidad, 0);

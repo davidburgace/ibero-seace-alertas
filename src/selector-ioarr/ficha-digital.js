@@ -26,6 +26,8 @@ export const faltaMigracion = e => e?.code === 'PGRST204' || e?.code === 'PGRST2
 export const puedeEditar = estado => !estado || estado === 'borrador' || estado === 'observada';
 
 const MAX_AULAS = 500, MAX_FILAS_AULA = 20, MAX_FUERA = 30, MAX_SERVICIOS = 40;
+// Aulas que no figuran en el censo (las agrega el supervisor): van numeradas después de las del censo
+export const MAX_EXTRAS = 50;
 const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 const arr = v => Array.isArray(v) ? v : [];
 // Texto recortado; null si está vacío. Las cantidades también van como texto: las valida procesarFicha
@@ -68,11 +70,19 @@ export function limpiarFormulario(d) {
     const x = { nombre: txt(f.nombre, 200), dni: txt(f.dni, 20), fecha: txt(f.fecha, 10) };
     if (x.nombre || x.dni) firmas[k] = x;
   }
-  const nAulas = Number(d.n_aulas), anio = Number(d.anio);
+  const nAulas = d.n_aulas == null || d.n_aulas === '' ? NaN : Number(d.n_aulas), anio = Number(d.anio);
+  const nOk = Number.isInteger(nAulas) && nAulas >= 0, extras = {};
+  for (const [j, x] of Object.entries(obj(d.extras))) {
+    const n = Number(j), e = obj(x);
+    if (!Number.isInteger(n) || !nOk || n < nAulas || n >= MAX_AULAS || Object.keys(extras).length >= MAX_EXTRAS) continue;
+    extras[n] = { modular: /^\d{5,10}$/.test(String(e.modular ?? '')) ? String(e.modular) : null, grado: txt(e.grado, 40), seccion: txt(e.seccion, 20) };
+  }
+  // Lo contado en un aula que se quitó no se guarda
+  for (const j of Object.keys(aulas)) if (nOk && Number(j) >= nAulas && !extras[j]) delete aulas[j];
   return {
-    version: VERSION_FICHA, n_aulas: Number.isInteger(nAulas) && nAulas >= 0 ? nAulas : null, anio: Number.isInteger(anio) ? anio : null,
+    version: VERSION_FICHA, n_aulas: nOk ? nAulas : null, anio: Number.isInteger(anio) ? anio : null,
     a: { fecha: txt(a.fecha, 10), verificador: txt(a.verificador, 200), acompanante: txt(a.acompanante, 200), coord: txt(a.coord, 60) },
-    servicios, aulas, fuera, obs: txt(d.obs, 1000), firmas
+    servicios, aulas, extras, fuera, obs: txt(d.obs, 1000), firmas
   };
 }
 
@@ -90,6 +100,7 @@ export function fichaDesdeFormulario(d, { proyectoId, cod, region, fotos }) {
     a: Object.fromEntries(Object.entries(d.a).map(([k, v]) => [k, { v }])),
     servicios: Object.entries(d.servicios).map(([modular, s]) => ({ modular, est: s.est, obs: s.obs, fila: `Cód. modular ${modular}` })),
     aulas: Object.fromEntries(Object.entries(d.aulas).map(([j, a]) => [j, { j: Number(j), fila: aula(j), est: a.est, filas: a.filas.map(f => ({ ...f, fila: aula(j) })) }])),
+    extras: Object.fromEntries(Object.entries(d.extras).map(([j, x]) => [j, { ...x, fila: aula(j) }])),
     fuera: d.fuera.map((f, n) => ({ ...f, fila: `Fuera de aulas, fila ${n + 1}` })),
     fotos: panelFotos(fotos), firmas: d.firmas, obs: d.obs
   };

@@ -443,3 +443,54 @@ test('formulario: ayuda de «Puestos por mesa» con la equivalencia en puestos',
   assert.match(js, /Cuenta como \$\{ent\(entero\(f\.b\) \* pu\)\}/);
   assert.match(js, /data-equiv="\$\{j\}\.\$\{i\}"/, 'se actualiza al escribir');
 });
+
+// ─── Aulas que no figuran en el censo (las agrega el supervisor) ────────────
+test('un aula que no figura en el censo se suma al inventario del local y entra al costo', () => {
+  const svc = D.svcs[D.locSvc[iU][0]], j = nAulas;   // va numerada después de las del censo
+  const form = { ...FORM, aulas: { ...FORM.aulas, [j]: { est: '18', filas: [{ k: 'silla', b: '10', r: '4', m: '6', antig: '12' }, { k: 'mesa', b: '5', r: '0', m: '2', puestos: '2' }] } },
+    extras: { [j]: { modular: svc[0], grado: '3.er grado', seccion: 'B' } } };
+  const sin = procesarFicha(fichaDesdeFormulario(FORM, { proyectoId: 'p-1', cod: COD_U }), CTX);
+  const con = procesarFicha(fichaDesdeFormulario(form, { proyectoId: 'p-1', cod: COD_U }), CTX);
+  assert.equal(con.rechazada, false); assert.deepEqual(con.errores, []);
+  // Lo contado se suma (la mesa, en puestos); el resto del local queda igual
+  assert.deepEqual(con.fila.bienes.silla, { b: sin.fila.bienes.silla.b + 10, r: sin.fila.bienes.silla.r + 4, m: sin.fila.bienes.silla.m + 6 });
+  assert.deepEqual(con.fila.bienes.mesa, { b: sin.fila.bienes.mesa.b + 10, r: sin.fila.bienes.mesa.r, m: sin.fila.bienes.mesa.m + 4 });
+  assert.equal(con.fila.ficha.verif._.silla.mv, sin.fila.ficha.verif._.silla.mv + 6);
+  assert.equal(con.fila.ficha.verif._.silla.aulas, sin.fila.ficha.verif._.silla.aulas + 1);
+  assert.deepEqual(con.fila.ficha.aulas[j].extra, { modular: svc[0], grado: '3.er grado', seccion: 'B' });
+  assert.equal(con.fila.ficha.aulas[j].nivel, svc[2]);
+  assert.match(con.avisos.map(a => a.motivo).join(' '), new RegExp(`aula ${j + 1}\\): lo contado se suma al inventario`));
+  assert.ok(!con.avisos.some(a => /difiere del censo/.test(a.motivo) && new RegExp(`aula ${j + 1}`).test(a.motivo)), 'sin aviso del 15 %: no hay censo');
+  // Un número de aula fuera del censo sin datos de aula agregada sigue siendo desconocido
+  const raro = procesarFicha(fichaDesdeFormulario({ ...form, extras: {} }, { proyectoId: 'p-1', cod: COD_U }), CTX);
+  assert.ok(!raro.fila.ficha.aulas[j]);
+});
+
+test('aula agregada: en un local con varios niveles hay que elegir el servicio', () => {
+  const iV = LISTA.find(i => nivelesDeLocal(D, i).length > 1);
+  if (iV == null) return;
+  const n = D.locAul[iV].length, ctx = { ...CTX, codigos: new Set([D.locs[iV][0]]) };
+  const form = { ...FORM, n_aulas: n, aulas: { [n]: { filas: [{ k: 'silla', b: '1', r: '0', m: '1' }] } }, extras: { [n]: { modular: '', grado: '1.er grado' } } };
+  const r = procesarFicha(fichaDesdeFormulario(form, { proyectoId: 'p-1', cod: D.locs[iV][0] }), ctx);
+  assert.match(r.errores.map(e => `${e.fila}: ${e.motivo}`).join(' '), new RegExp(`Aula ${n + 1}: Aula que no figura en el censo: elige el servicio`));
+});
+
+test('limpiarFormulario: aulas agregadas solo después de las del censo; lo contado en un aula quitada no se guarda', () => {
+  const d = limpiarFormulario({ n_aulas: 2, aulas: { 0: { filas: [{ k: 'silla', b: 1 }] }, 2: { filas: [{ k: 'silla', b: 2 }] }, 3: { filas: [{ k: 'silla', b: 3 }] } },
+    extras: { 1: { modular: '0123456' }, 2: { modular: '0123456', grado: 'x'.repeat(99), hack: 1 }, 600: {} } });
+  assert.deepEqual(Object.keys(d.extras), ['2']);
+  assert.deepEqual(d.extras[2], { modular: '0123456', grado: 'x'.repeat(40), seccion: null });
+  assert.deepEqual(Object.keys(d.aulas), ['0', '2'], 'el aula 4 no está agregada: se descarta');
+  // Sin n_aulas no se aceptan aulas agregadas ni se borra nada
+  const s = limpiarFormulario({ aulas: { 3: { filas: [{ k: 'silla', b: 3 }] } }, extras: { 3: {} } });
+  assert.deepEqual(s.extras, {}); assert.deepEqual(Object.keys(s.aulas), ['3']);
+});
+
+test('PDF de la ficha llena: el aula que no figura en el censo, con lo contado', async () => {
+  const svc = D.svcs[D.locSvc[iU][0]], j = nAulas;
+  const datos = limpiarFormulario({ ...FORM, aulas: { ...FORM.aulas, [j]: { est: '18', filas: [{ k: 'silla', b: '10', r: '4', m: '6', obs: 'aula del patio' }] } },
+    extras: { [j]: { modular: svc[0], grado: '3.er grado', seccion: 'B' } } });
+  const t = await textoPdf(await generarFichaPdf(modeloFicha(D, C, iU, META), { datos, estado: 'enviada', por: 'ana@ibero.pe', fotos: [], firmas: {} }));
+  assert.ok(t.includes(`Aula ${j + 1} · no figura en el censo`), 'título del aula agregada');
+  assert.ok(t.includes('3.er grado B')); assert.ok(t.includes('aula del patio'));
+});
