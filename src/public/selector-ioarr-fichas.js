@@ -127,15 +127,21 @@ function pintarRevision() {
   const { ficha: f, modelo: M, revision: R, fotos, firmas: fir } = rev.d, d = f.datos || {}, a = d.a || {};
   const linea = (x, tipo) => `<li class="inf-linea">${tipo === 'e' ? '<span class="chip-est alerta">Error</span>' : '<span class="chip-est pend">Aviso</span>'} ${x.fila ? `<span class="sub">${esc(x.fila)}</span> ` : ''}${esc(x.motivo)}</li>`;
   const servicios = M.servicios.map(s => ({ s, x: d.servicios?.[s.modular] })).filter(o => o.x);
-  const aulas = M.aulas.filter(au => d.aulas?.[au.j]);
-  const sinVer = M.aulas.length - aulas.length;
+  const aulasCenso = M.aulas.filter(au => d.aulas?.[au.j]);
+  const sinVer = M.aulas.length - aulasCenso.length;
+  // Aulas que no figuran en el censo (las agregó el supervisor): lo contado se suma al inventario
+  const extras = Object.entries(d.extras || {}).filter(([j]) => d.aulas?.[j]?.filas?.length).map(([j, e]) => {
+    const s = M.servicios.find(s => s.modular === e.modular) || (M.servicios.length === 1 ? M.servicios[0] : {});
+    return { j: Number(j), extra: true, nombreNivel: s.nombreNivel || 'servicio sin elegir', grado: e.grado || '', seccion: e.seccion || '' };
+  });
+  const aulas = [...aulasCenso, ...extras];
   const filasAula = au => {
     const da = d.aulas[au.j], filas = da.filas || [];
     const porBien = Object.keys(NOMBRE_BIEN).map(k => ({ k, fs: filas.filter(x => x.k === k) })).filter(o => o.fs.length);
     return porBien.map(({ k, fs }, n) => fs.map((x, i) => `<tr>
-      ${n === 0 && i === 0 ? `<td rowspan="${filas.length || 1}"><b>Aula ${au.j + 1}</b><span class="sub">${esc(au.nombreNivel)}${au.grado ? ' · ' + esc(au.grado) + (au.seccion ? ' ' + esc(au.seccion) : '') : ''}${da.est != null && da.est !== '' ? ` · ${esc(da.est)} estudiantes (censo ${ent(au.est)})` : ''}</span></td>` : ''}
+      ${n === 0 && i === 0 ? `<td rowspan="${filas.length || 1}"><b>Aula ${au.j + 1}</b>${au.extra ? ' <span class="chip-est pend">No figura en el censo</span>' : ''}<span class="sub">${esc(au.nombreNivel)}${au.grado ? ' · ' + esc(au.grado) + (au.seccion ? ' ' + esc(au.seccion) : '') : ''}${da.est != null && da.est !== '' ? ` · ${esc(da.est)} estudiantes${au.extra ? '' : ` (censo ${ent(au.est)})`}` : ''}</span></td>` : ''}
       <td>${esc(NOMBRE_BIEN[k])}${i ? ' (otro tipo)' : ''}</td>
-      <td class="num">${i ? '' : `${ent(au.censo[k].b)} / ${ent(au.censo[k].r)} / ${ent(au.censo[k].m)}`}</td>
+      <td class="num">${i ? '' : au.extra ? '—' : `${ent(au.censo[k].b)} / ${ent(au.censo[k].r)} / ${ent(au.censo[k].m)}`}</td>
       <td class="num">${v(x.b)} / ${v(x.r)} / ${v(x.m)}${k === 'mesa' && x.puestos ? ` <span class="sub">× ${esc(x.puestos)} puestos</span>` : ''}</td>
       <td>${v(x.antig)}</td><td>${v(x.baja)}</td><td>${v(x.patrimonial)}</td><td>${v(x.obs)}</td></tr>`).join('')).join('');
   };
@@ -151,7 +157,7 @@ function pintarRevision() {
       <p>Fecha <b>${fechaPe(a.fecha) || '—'}</b> · Verificador: ${v(a.verificador)} · Acompañó: ${v(a.acompanante)} · Coordenadas: ${v(a.coord)}</p>
       ${servicios.length ? `<h4>B. Estudiantes verificados</h4><div class="tabla-wrap"><table class="tabla"><thead><tr><th>Cód. modular</th><th>Institución</th><th class="num">Padrón</th><th class="num">Verificados</th><th>Observación</th></tr></thead><tbody>
         ${servicios.map(({ s, x }) => `<tr><td class="mono">${esc(s.modular)}</td><td>${esc(s.nombre)} <span class="sub">${esc(s.nombreNivel)}</span></td><td class="num">${ent(s.est)}</td><td class="num">${v(x.est)}</td><td>${v(x.obs)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      <h4>C. Mobiliario por aula <span class="sub">· ${ent(aulas.length)} de ${ent(M.aulas.length)} aulas con datos${sinVer ? `; las otras ${ent(sinVer)} siguen con el censo` : ''} · Bueno / Regular / Malo</span></h4>
+      <h4>C. Mobiliario por aula <span class="sub">· ${ent(aulasCenso.length)} de ${ent(M.aulas.length)} aulas con datos${sinVer ? `; las otras ${ent(sinVer)} siguen con el censo` : ''}${extras.length ? ` · ${ent(extras.length)} ${extras.length === 1 ? 'aula agregada que no figura' : 'aulas agregadas que no figuran'} en el censo` : ''} · Bueno / Regular / Malo</span></h4>
       ${aulas.length ? `<div class="tabla-wrap"><table class="tabla"><thead><tr><th>Aula</th><th>Bien</th><th class="num">Censo</th><th class="num">Verificado (unidades)</th><th>Antigüedad</th><th>Baja</th><th>Cód. patrimonial</th><th>Observación</th></tr></thead>
         <tbody>${aulas.map(filasAula).join('')}</tbody></table></div>` : '<p class="sub">Sin datos por aula.</p>'}
       ${d.fuera?.length ? `<h4>D. Fuera de aulas</h4><ul>${d.fuera.map(x => `<li>${v(x.ambiente)} · ${v(x.bien)}: ${v(x.b)} / ${v(x.r)} / ${v(x.m)}${x.antig ? ' · ' + esc(x.antig) : ''}${x.obs ? ' · ' + esc(x.obs) : ''}</li>`).join('')}</ul>` : ''}

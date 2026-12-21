@@ -347,16 +347,7 @@ export function limpiarAdquisicion(obj, anioMax) {
 export function regularFicha(D, C, i, ficha, t, k, umbral) {
   const base = D.base || D, enVista = new Set(D.locAul[i]);
   const out = { rep: 0, repVerif: 0, conocido: 0, vida: 0, cubierto: true, conR: 0, conDato: 0 };
-  base.locAul[i].forEach((ai, j) => {
-    if (!enVista.has(ai)) return;
-    const pct = C.pctNiv?.[D.svcs[D.aulas[ai][1]][2]] ?? C.pctRegular ?? 100;
-    const filas = (ficha?.aulas?.[j]?.filas || []).filter(f => f.k === k && f.b != null);
-    if (!filas.length) {
-      const r = C.A.r[t][ai];
-      out.rep += regularAReponer(r, pct);
-      if (r > 0) { out.cubierto = false; out.conR++; }
-      return;
-    }
+  const contada = (filas, pct) => {
     let sinAnt = 0, dato = 0, r = 0;
     for (const f of filas) {
       r += f.r;
@@ -368,9 +359,27 @@ export function regularFicha(D, C, i, ficha, t, k, umbral) {
     out.rep += dato + est; out.repVerif += dato + est;
     if (r > 0) { out.conR++; if (!sinAnt) out.conDato++; }
     if (sinAnt > 0) out.cubierto = false;
+  };
+  base.locAul[i].forEach((ai, j) => {
+    if (!enVista.has(ai)) return;
+    const pct = C.pctNiv?.[D.svcs[D.aulas[ai][1]][2]] ?? C.pctRegular ?? 100;
+    const filas = (ficha?.aulas?.[j]?.filas || []).filter(f => f.k === k && f.b != null);
+    if (filas.length) { contada(filas, pct); return; }
+    const r = C.A.r[t][ai];
+    out.rep += regularAReponer(r, pct);
+    if (r > 0) { out.cubierto = false; out.conR++; }
   });
+  // Aulas que no figuran en el censo (agregadas en la ficha), del nivel de la vista
+  for (const a of aulasExtra(ficha, D.nivel)) {
+    const filas = a.filas.filter(f => f.k === k && f.b != null);
+    if (filas.length) contada(filas, C.pctNiv?.[a.nivel] ?? C.pctRegular ?? 100);
+  }
   return out;
 }
+
+/** Aulas de la ficha que no figuran en el censo (las agregó el supervisor), de un nivel o de todos. */
+export const aulasExtra = (ficha, nivel = null) => Object.entries(ficha?.aulas || {})
+  .filter(([, a]) => a.extra && (!nivel || a.nivel === nivel)).map(([j, a]) => ({ j: Number(j), ...a }));
 
 /**
  * Estructura de costos.

@@ -359,6 +359,21 @@ export function generarFichaPdf(F, llena = null) {
         tabla(anchosC, CAB_C, filas, { size: 7 });
       }
       if (sin.length) texto(`${sin.length === F.aulas.length ? 'Ninguna aula verificada' : `Aulas sin verificar: ${tramos(sin)}`}. Siguen con las cantidades del censo.`, { size: 8, color: '#5C6270' });
+      // Aulas que no figuran en el censo (las agregó el supervisor): lo contado se suma al inventario
+      for (const [jTxt, e] of Object.entries(d.extras || {})) {
+        const j = Number(jTxt), x = d.aulas?.[j], s = F.servicios.find(s => s.modular === e.modular) || (F.servicios.length === 1 ? F.servicios[0] : null);
+        if (!x?.filas?.length) continue;
+        if (doc.y + 120 > limite()) doc.addPage();
+        texto(`Aula ${j + 1} · no figura en el censo · ${s ? `${s.nombreNivel} (cód. modular ${s.modular})` : 'servicio sin elegir'} · ${e.grado || 'grado ___'}${e.seccion ? ' ' + e.seccion : ''} · estudiantes verificados: ${x.est == null || x.est === '' ? '—' : x.est}`, { bold: true, size: 8, despues: 0.15 });
+        const filas = [];
+        for (const b of bienesDe(F)) {
+          const fs = x.filas.filter(f => f.k === b.k);
+          if (!fs.length) { filas.push({ v: [b.n, '—', '—', '—', '', '', '', b.k === 'mesa' ? '' : '—', '', '', '', 'Sin contar'], fill: [G, G, G, G, A, A, A, G, A, A, A, A] }); continue; }
+          fs.forEach((f, i) => filas.push({ v: [b.n + (i ? ' (otro tipo)' : ''), '—', '—', '—', v(f.b), v(f.r), v(f.m), b.k === 'mesa' ? v(f.puestos) || '1' : '—', v(f.antig), v(f.patrimonial), v(f.baja), v(f.obs)],
+            fill: [G, G, G, G, A, A, A, b.k === 'mesa' ? A : G, A, A, A, A] }));
+        }
+        tabla(anchosC, CAB_C, filas, { size: 7 });
+      }
     }
     for (const a of d ? [] : F.aulas) {
       if (doc.y + 120 > limite()) doc.addPage();
@@ -598,8 +613,15 @@ export function procesarFicha(x, { D, C, codigos, proyectoId, anioDatos, hoy, ar
   const aulas = {};
   for (const [jTxt, a] of Object.entries(x.aulas)) {
     const j = Number(jTxt);
-    if (!Number.isInteger(j) || j < 0 || j >= aulasLoc.length) { err(a.fila, 'Aula desconocida: no borres ni cambies las celdas grises.'); continue; }
-    const ai = aulasLoc[j], nivel = D.svcs[D.aulas[ai][1]][2];
+    // Aula que no figura en el censo (la agregó el supervisor en la app): va después de las del censo
+    const ex = Number.isInteger(j) && j >= aulasLoc.length ? x.extras?.[j] : null;
+    if (!Number.isInteger(j) || j < 0 || (j >= aulasLoc.length && !ex)) { err(a.fila, 'Aula desconocida: no borres ni cambies las celdas grises.'); continue; }
+    let ai = null, nivel, extra = null;
+    if (ex) {
+      const svcs = D.locSvc[i], si = svcs.find(si => D.svcs[si][0] === ex.modular) ?? (svcs.length === 1 ? svcs[0] : null);
+      if (si == null) { err(a.fila, 'Aula que no figura en el censo: elige el servicio (nivel) al que pertenece. El aula no se importa.'); rechazadas += a.filas.length; continue; }
+      nivel = D.svcs[si][2]; extra = { modular: D.svcs[si][0], grado: corto(ex.grado, 40), seccion: corto(ex.seccion, 20) };
+    } else { ai = aulasLoc[j]; nivel = D.svcs[D.aulas[ai][1]][2]; }
     const est = enteroNoNeg(a.est);
     if (Number.isNaN(est)) err(a.fila, 'Estudiantes verificados del aula: usa un número entero de 0 o más.');
     const filas = [];
@@ -625,8 +647,8 @@ export function procesarFicha(x, { D, C, codigos, proyectoId, anioDatos, hoy, ar
         ...(ant ? { antig: ant.anios, estimada: ant.estimada, antig_texto: ant.texto } : {}), patrimonial: corto(f.patrimonial, 500), baja, obs: corto(f.obs, 500) };
       if (contado || ant || fila.patrimonial || baja || fila.obs) { filas.push(fila); if (contado) ok++; }
     }
-    // Aviso del 15 %: por aula y bien, lo contado frente al censo
-    for (const k of TIPOS) {
+    // Aviso del 15 %: por aula y bien, lo contado frente al censo (un aula que no figura en el censo no tiene con qué comparar)
+    if (!extra) for (const k of TIPOS) {
       const fk = filas.filter(f => f.k === k && f.b != null);
       if (!fk.length) continue;
       const t = TIPOS.indexOf(k), cen = C.A.b[t][ai] + C.A.r[t][ai] + C.A.m[t][ai], ver = fk.reduce((s, f) => s + f.b + f.r + f.m, 0);
@@ -634,7 +656,7 @@ export function procesarFicha(x, { D, C, codigos, proyectoId, anioDatos, hoy, ar
       if (dif > TOLERANCIA && !fk.some(f => f.obs))
         avi(fk[0].fila, `${NOMBRE_BIEN[k]} (aula ${j + 1}): lo contado (${ent(ver)}${k === 'mesa' ? ' puestos' : ''}) difiere del censo (${ent(cen)}) en más de 15 % y no hay observación. Explica la causa.`);
     }
-    if (filas.length || est != null) aulas[j] = { nivel, est: Number.isNaN(est) ? null : est, filas };
+    if (filas.length || est != null) aulas[j] = { nivel, est: Number.isNaN(est) ? null : est, filas, ...(extra ? { extra } : {}) };
   }
 
   // D. Fuera de aulas (informativo)
@@ -668,6 +690,20 @@ export function procesarFicha(x, { D, C, codigos, proyectoId, anioDatos, hoy, ar
       }
     }
   }
+  // Aulas que no figuran en el censo: lo contado se suma al del local (no hay censo que reemplazar)
+  const extras = Object.entries(aulas).filter(([, a]) => a.extra && a.filas.some(f => f.b != null));
+  for (const [, ax] of extras) for (const k of TIPOS) {
+    const fk = ax.filas.filter(f => f.k === k && f.b != null);
+    if (!fk.length) continue;
+    const o = ((resumen[ax.nivel] ??= {})[k] ??= { b: 0, r: 0, m: 0, mv: 0, mc: 0, aulas_v: 0, aulas: 0, verificado: false });
+    o.verificado = true; o.aulas_v++; o.aulas++;
+    for (const f of fk) { o.b += f.b; o.r += f.r; o.m += f.m; o.mv += f.m; }
+    for (const f of ax.filas.filter(f => f.k === k && f.antig != null)) {
+      const w = f.m || 1, z = ((adq[ax.nivel] ??= {})[k] ??= { suma: 0, peso: 0, estimada: false });
+      z.suma += (anioVisita - f.antig) * w; z.peso += w; z.estimada ||= f.estimada;
+    }
+  }
+  if (extras.length) avi(null, `${extras.length === 1 ? 'Un aula que no figura' : extras.length + ' aulas que no figuran'} en el censo (${extras.map(([j]) => 'aula ' + (Number(j) + 1)).join(', ')}): lo contado se suma al inventario del local y entra al costo. Revisa sus fotos antes de aprobar.`);
   const bienesDe = n => Object.fromEntries(Object.entries(resumen[n] || {}).filter(([, o]) => o.verificado).map(([k, o]) => [k, { b: o.b, r: o.r, m: o.m }]));
   const adqDe = n => Object.fromEntries(Object.entries(adq[n] || {}).map(([k, z]) => [k, Math.max(1950, Math.min(anioVisita, Math.round(z.suma / z.peso)))]));
   const estimadaDe = n => Object.entries(adq[n] || {}).filter(([, z]) => z.estimada).map(([k]) => k);

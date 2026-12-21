@@ -67,9 +67,21 @@ function filasAula(j) {
   a.filas.sort((x, y) => ORDEN(x.k) - ORDEN(y.k));
   return a.filas;
 }
+// Aulas que no figuran en el censo: las agrega el supervisor. F.d.extras = { [j]: { modular, grado, seccion } },
+// con j después de las aulas del censo (las fotos se guardan con ese número de aula). Lo contado se suma al costo.
+const MAX_EXTRAS = 50;
+const nCenso = () => F.modelo.aulas.length;
+const extrasJ = () => Object.keys(F.d.extras).map(Number).sort((a, b) => a - b);
+const servicioDe = modular => F.modelo.servicios.find(s => s.modular === modular) || (F.modelo.servicios.length === 1 ? F.modelo.servicios[0] : null);
+function aulaExtra(j) {
+  const x = F.d.extras[j] || {}, s = servicioDe(x.modular);
+  return { j, extra: true, nivel: s?.nivel || '', nombreNivel: s?.nombreNivel || '', modular: x.modular || '', grado: x.grado || '', seccion: x.seccion || '', censo: null };
+}
+const todasAulas = () => [...F.modelo.aulas, ...extrasJ().map(aulaExtra)];
+const aulaDe = j => j < nCenso() ? F.modelo.aulas[j] : aulaExtra(j);
 function datosVacios() {
   const M = F.modelo;
-  return { a: { fecha: hoy(), verificador: '', acompanante: '', coord: M.local.lat != null ? `${M.local.lat}, ${M.local.lon}` : '' }, servicios: {}, aulas: {}, fuera: [], obs: '', firmas: {} };
+  return { a: { fecha: hoy(), verificador: '', acompanante: '', coord: M.local.lat != null ? `${M.local.lat}, ${M.local.lon}` : '' }, servicios: {}, aulas: {}, extras: {}, fuera: [], obs: '', firmas: {} };
 }
 // Lo que se manda: sin las filas vacías (el servidor vuelve a armar la ficha con el modelo)
 function datosEnvio() {
@@ -79,7 +91,7 @@ function datosEnvio() {
     const filas = a.filas.filter(lleno);
     if (filas.length || !vacio(a.est)) aulas[j] = { est: a.est, filas };
   }
-  return { n_aulas: F.modelo.aulas.length, anio: F.modelo.anio, a: d.a, servicios: d.servicios, aulas, fuera: d.fuera.filter(lleno), obs: d.obs, firmas: d.firmas };
+  return { n_aulas: F.modelo.aulas.length, anio: F.modelo.anio, a: d.a, servicios: d.servicios, aulas, extras: d.extras, fuera: d.fuera.filter(lleno), obs: d.obs, firmas: d.firmas };
 }
 
 // Estado de un aula: 'sin' (nada contado), 'ok' (al menos un bien contado y nada a medias) o 'mal'
@@ -98,6 +110,7 @@ function estadoAula(j) {
 }
 // Aviso del 15 % (como la importación): lo contado frente al censo, por bien, sin observación
 function difiere(j, k) {
+  if (j >= nCenso()) return null;   // un aula que no figura en el censo no tiene con qué comparar
   const filas = (F.d.aulas[j]?.filas || []).filter(f => f.k === k && estadoFila(f) === 'ok');
   if (!filas.length || filas.some(f => !vacio(f.obs))) return null;
   const c = F.modelo.aulas[j].censo[k], cen = c.b + c.r + c.m;
@@ -162,7 +175,7 @@ function pintarPanel() {
   const fs = F.fotos, pend = fs.filter(f => f.estado === 'pendiente').length, err = fs.filter(f => f.estado === 'error').length;
   const malos = [];
   for (const [j, a] of Object.entries(F.d.aulas)) for (const k of new Set(a.filas.filter(f => entero(f.m) > 0).map(f => f.k))) if (!fotosDe(`a${j}:${k}`).length) malos.push(`aula ${Number(j) + 1} (${BIEN(k).toLowerCase()})`);
-  const aulasSin = F.modelo.aulas.filter(a => estadoAula(a.j) === 'ok' && !fotosDe('a' + a.j).length).length;
+  const aulasSin = todasAulas().filter(a => estadoAula(a.j) === 'ok' && !fotosDe('a' + a.j).length).length;
   const item = (ok, t) => `<li class="${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${t}</li>`;
   el.innerHTML = `<p><b>${ent(fs.length)} ${fs.length === 1 ? 'foto' : 'fotos'}</b>${pend ? ` · <span class="fh-pend">${ent(pend)} por subir (se suben solas con señal)</span>` : fs.length ? ' · todas subidas' : ''}${err ? ` · <span class="err">${ent(err)} con error: ábrela para reintentar o borrarla</span>` : ''}</p>
     <ul class="fh-check">
@@ -301,7 +314,10 @@ function pintar() {
       <p class="sub">Cuenta cada mueble por unidad. Si llenas un estado, llena los tres (0 si no hay). Un aula sin contar sigue con el censo. La mesa se cuenta por unidad, con sus puestos.</p>
       <details class="fh-criterios"><summary>Criterios: Bueno, Regular y Malo</summary>
         <ul>${F.guia.criterios.map(([e, cuando]) => `<li><b>${esc(e)}:</b> ${esc(cuando)}</li>`).join('')}</ul></details>
-      ${nAulas ? M.aulas.map(a => pintarAula(a)).join('') : '<p class="aviso">El censo no registra aulas en este local: anota el mobiliario en la sección D o en las observaciones.</p>'}
+      ${nAulas ? M.aulas.map(a => pintarAula(a)).join('') : '<p class="aviso">El censo no registra aulas en este local: agrega aquí abajo las aulas que encuentres.</p>'}
+      <div id="fhExtras">${extrasJ().map(j => pintarAula(aulaExtra(j))).join('')}</div>
+      ${F.editable ? `<button class="btn btn-ghost btn-sm" type="button" data-fh="mas-aula">+ Agregar aula que no figura en el censo</button>
+      <p class="sub">Si el colegio tiene más aulas que las del censo, agrégalas y cuenta su mobiliario igual que en las demás, con sus fotos. Lo contado se suma al inventario del local y entra al costo.</p>` : ''}
     </section>
 
     <section class="fh-sec"><h3>D. Mobiliario fuera de aulas y panel fotográfico</h3>
@@ -351,26 +367,33 @@ const repintarEstado = () => {
 
 function pintarAula(a) {
   const j = a.j, filas = filasAula(j), est = estadoAula(j), n = F.modelo.aulas.length;
-  const lugar = [a.edif && `edif. ${a.edif}`, a.piso !== '' && `piso ${a.piso}`, a.num && `N.° ${a.num}`, a.turno && `turno ${a.turno}`].filter(Boolean).join(' · ');
-  return `<details class="fh-aula" id="fhAula${j}" data-aula="${j}"${est === 'mal' ? ' open' : ''}>
-    <summary><span class="fh-aula-tit"><span><b>Aula ${j + 1} de ${n}</b> · ${esc(a.nombreNivel)}${a.grado ? ' · ' + esc(a.grado) + (a.seccion ? ' ' + esc(a.seccion) : '') : ''}</span>
-      <span class="sub">${esc(lugar)}${lugar ? ' · ' : ''}${ent(a.est)} estudiantes (censo)</span></span>
+  const lugar = a.extra ? 'No figura en el censo' : [a.edif && `edif. ${a.edif}`, a.piso !== '' && `piso ${a.piso}`, a.num && `N.° ${a.num}`, a.turno && `turno ${a.turno}`].filter(Boolean).join(' · ');
+  const servicios = F.modelo.servicios;
+  return `<details class="fh-aula${a.extra ? ' fh-aula-extra' : ''}" id="fhAula${j}" data-aula="${j}"${est === 'mal' || (a.extra && !a.modular && servicios.length > 1) ? ' open' : ''}>
+    <summary><span class="fh-aula-tit"><span><b>Aula ${j + 1}${a.extra ? '' : ' de ' + n}</b>${a.nombreNivel ? ' · ' + esc(a.nombreNivel) : ''}${a.grado ? ' · ' + esc(a.grado) + (a.seccion ? ' ' + esc(a.seccion) : '') : ''}</span>
+      <span class="sub">${esc(lugar)}${a.extra ? '' : `${lugar ? ' · ' : ''}${ent(a.est)} estudiantes (censo)`}</span></span>
       <span data-chip-aula="${j}">${CHIP[est]}</span></summary>
     <div class="fh-aula-cuerpo">
+      ${a.extra ? `<div class="fh-grid">
+        ${servicios.length > 1 ? `<label class="fh-campo"><span>Servicio (nivel) del aula</span><select data-p="e.${j}.modular"><option value="">Elige…</option>${servicios.map(s => `<option value="${esc(s.modular)}"${s.modular === a.modular ? ' selected' : ''}>${esc(s.nombreNivel)} · ${esc(s.modular)}</option>`).join('')}</select></label>` : ''}
+        ${campo(`e.${j}.grado`, a.grado, { label: 'Grado', ph: 'Ej.: 3.er grado' })}
+        ${campo(`e.${j}.seccion`, a.seccion, { label: 'Sección', ph: 'Ej.: B' })}
+      </div>` : ''}
       ${campo(`au.${j}.est`, F.d.aulas[j]?.est, { label: 'Estudiantes verificados en el aula', num: true })}
       ${htmlSlot('a' + j, { titulo: 'Vista general del aula' })}
       ${filas.map((f, i) => pintarBien(a, f, i, filas)).join('')}
+      ${a.extra && F.editable ? `<button class="x" type="button" data-fh="quitar-aula" data-aula="${j}">Quitar esta aula</button>` : ''}
     </div></details>`;
 }
 
 function pintarBien(a, f, i, filas) {
-  const j = a.j, c = a.censo[f.k], p = `f.${j}.${i}`;
+  const j = a.j, c = a.censo?.[f.k], p = `f.${j}.${i}`;
   const mesa = f.k === 'mesa', extra = mesa && filas.findIndex(x => x.k === 'mesa') !== i;
   const ultimaMesa = mesa && filas.map(x => x.k).lastIndexOf('mesa') === i;
   const masDatos = [f.antig, f.patrimonial, f.baja, f.obs].some(v => !vacio(v));
   return `<div class="fh-bien" data-fila="${j}.${i}">
     <div class="fh-bien-cab"><b>${esc(BIEN(f.k))}${extra ? ' (otro tipo)' : ''}</b>
-      ${extra ? '' : `<span class="sub">Censo${mesa ? ' (en puestos)' : ''}: Bueno ${ent(c.b)} · Regular ${ent(c.r)} · Malo ${ent(c.m)}</span>`}</div>
+      ${extra || !c ? '' : `<span class="sub">Censo${mesa ? ' (en puestos)' : ''}: Bueno ${ent(c.b)} · Regular ${ent(c.r)} · Malo ${ent(c.m)}</span>`}</div>
     <div class="fh-brm">
       ${campo(p + '.b', f.b, { label: 'Bueno', num: true, ph: '0' })}
       ${campo(p + '.r', f.r, { label: 'Regular', num: true, ph: '0' })}
@@ -434,8 +457,9 @@ function pintarFuera() {
 }
 
 function pintarAvance() {
-  const n = F.modelo.aulas.length, el = $('fhAvance'); if (!el || !n) return;
-  const es = F.modelo.aulas.map(a => estadoAula(a.j));
+  const aulas = todasAulas(), n = aulas.length, el = $('fhAvance'); if (!el) return;
+  if (!n) { el.textContent = ''; return; }
+  const es = aulas.map(a => estadoAula(a.j));
   const ok = es.filter(e => e === 'ok').length, mal = es.filter(e => e === 'mal').length;
   el.textContent = `· ${ent(ok)} de ${ent(n)} aulas verificadas${mal ? ` · ${ent(mal)} incompleta${mal === 1 ? '' : 's'}` : ''}`;
 }
@@ -451,7 +475,7 @@ function refrescarAula(j) {
 }
 function rehacerAula(j) {
   const el = $('fhAula' + j); if (!el) return;
-  el.outerHTML = pintarAula(F.modelo.aulas[j]);
+  el.outerHTML = pintarAula(aulaDe(j));
   $('fhAula' + j).open = true;
   pintarAvance(); cargarMinis();
 }
@@ -466,6 +490,7 @@ function poner(p, v) {
   else if (t === 'au') (d.aulas[a] ??= { est: null, filas: [] }).est = v;
   else if (t === 'f') d.aulas[a].filas[Number(b)][c] = v;
   else if (t === 'x') d.fuera[Number(a)][b] = v;
+  else if (t === 'e') (d.extras[a] ??= {})[b] = v;
   else if (t === 'obs') d.obs = v;
   else if (t === 'fi') (d.firmas[a] ??= {})[b] = v;
   return t === 'f' || t === 'au' ? Number(a) : null;
@@ -690,7 +715,10 @@ function enlazar() {
     cambio();
   });
   el.addEventListener('change', e => {
-    if (e.target.tagName === 'SELECT' && e.target.dataset.p && F?.editable) { poner(e.target.dataset.p, e.target.value); cambio(); }
+    if (e.target.tagName === 'SELECT' && e.target.dataset.p && F?.editable) {
+      const p = e.target.dataset.p; poner(p, e.target.value); cambio();
+      if (/^e\.\d+\.modular$/.test(p)) rehacerAula(Number(p.split('.')[1]));   // el nivel del aula agregada va en su título
+    }
     if ((e.target.id === 'fhCam' || e.target.id === 'fhGal') && F?.editable && F.slot && e.target.files.length) tomarFotos([...e.target.files], F.slot, e.target.id === 'fhGal');
   });
   el.addEventListener('click', e => {
@@ -716,6 +744,22 @@ function enlazar() {
       if (acc === 'otra-mesa') filas.splice(filas.map(x => x.k).lastIndexOf('mesa') + 1, 0, { k: 'mesa' });
       else filas.splice(Number(b.dataset.i), 1);
       rehacerAula(j); cambio();
+    } else if (acc === 'mas-aula') {
+      if (extrasJ().length >= MAX_EXTRAS) { F.toast(`Hasta ${MAX_EXTRAS} aulas que no figuran en el censo.`); return; }
+      // Número nuevo, después de las del censo y de las ya agregadas (no se reutiliza el de un aula quitada que tenga fotos)
+      const usados = [nCenso() - 1, ...extrasJ(), ...(F.fotos || []).map(f => f.aula ?? -1)];
+      const j = Math.max(...usados) + 1;
+      F.d.extras[j] = { modular: F.modelo.servicios.length === 1 ? F.modelo.servicios[0].modular : '', grado: '', seccion: '' };
+      $('fhExtras').insertAdjacentHTML('beforeend', pintarAula(aulaExtra(j)));
+      const el = $('fhAula' + j); el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      pintarAvance(); cambio();
+    } else if (acc === 'quitar-aula') {
+      const j = Number(b.dataset.aula);
+      if ((F.fotos || []).some(f => f.aula === j)) { F.toast('Esta aula tiene fotos: bórralas primero para quitarla.'); return; }
+      if (!confirm(`¿Quitar el aula ${j + 1} y lo que contaste en ella?`)) return;
+      delete F.d.extras[j]; delete F.d.aulas[j];
+      $('fhAula' + j)?.remove();
+      pintarAvance(); pintarPanel(); cambio();
     } else if (acc === 'mas-fuera' || acc === 'quitar-fuera') {
       if (acc === 'mas-fuera') F.d.fuera.push({}); else F.d.fuera.splice(Number(b.dataset.i), 1);
       $('fhFuera').innerHTML = pintarFuera(); cambio();
@@ -770,13 +814,13 @@ export async function abrirFicha({ proyecto, cod, toast, alCambiar }) {
   }
   F.d = { ...datosVacios(), ...(r.ficha?.datos || {}) };
   F.d.aulas = Object.fromEntries(Object.entries(F.d.aulas || {}).map(([j, a]) => [j, { est: a.est ?? null, filas: (a.filas || []).map(f => ({ ...f })) }]));
-  F.d.fuera ||= []; F.d.servicios ||= {}; F.d.firmas ||= {}; F.d.a = { ...datosVacios().a, ...(r.ficha?.datos?.a || {}) };
+  F.d.fuera ||= []; F.d.servicios ||= {}; F.d.firmas ||= {}; F.d.extras = { ...(F.d.extras || {}) }; F.d.a = { ...datosVacios().a, ...(r.ficha?.datos?.a || {}) };
   // Lo llenado en este equipo y aún no guardado en el servidor (se cortó la señal o se cerró la página)
   const loc = F.editable ? leerLocal() : null;
   // (una ficha creada en el servidor solo por una foto llega sin datos: manda lo del equipo)
   if (loc && (loc.ts > Date.parse(r.ficha?.actualizado_en || 0) || !r.ficha?.datos?.a)) {
     const d = loc.datos;
-    F.d = { ...F.d, ...d, a: { ...F.d.a, ...d.a }, aulas: Object.fromEntries(Object.entries(d.aulas || {}).map(([j, a]) => [j, { est: a.est ?? null, filas: a.filas || [] }])) };
+    F.d = { ...F.d, ...d, a: { ...F.d.a, ...d.a }, extras: { ...(d.extras || {}) }, aulas: Object.fromEntries(Object.entries(d.aulas || {}).map(([j, a]) => [j, { est: a.est ?? null, filas: a.filas || [] }])) };
     F.sucio = true;
   } else if (loc) borrarLocal();
   pintar();
