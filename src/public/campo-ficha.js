@@ -365,12 +365,13 @@ const repintarEstado = () => {
   const b = document.querySelector('#cFicha [data-fh="pdf"]'); if (b) b.hidden = !F.ficha;
 };
 
+const tituloAula = (a, n) => `<b>Aula ${a.j + 1}${a.extra ? '' : ' de ' + n}</b>${a.nombreNivel ? ' · ' + esc(a.nombreNivel) : ''}${a.grado ? ' · ' + esc(a.grado) + (a.seccion ? ' ' + esc(a.seccion) : '') : ''}`;
 function pintarAula(a) {
   const j = a.j, filas = filasAula(j), est = estadoAula(j), n = F.modelo.aulas.length;
   const lugar = a.extra ? 'No figura en el censo' : [a.edif && `edif. ${a.edif}`, a.piso !== '' && `piso ${a.piso}`, a.num && `N.° ${a.num}`, a.turno && `turno ${a.turno}`].filter(Boolean).join(' · ');
   const servicios = F.modelo.servicios;
   return `<details class="fh-aula${a.extra ? ' fh-aula-extra' : ''}" id="fhAula${j}" data-aula="${j}"${est === 'mal' || (a.extra && !a.modular && servicios.length > 1) ? ' open' : ''}>
-    <summary><span class="fh-aula-tit"><span><b>Aula ${j + 1}${a.extra ? '' : ' de ' + n}</b>${a.nombreNivel ? ' · ' + esc(a.nombreNivel) : ''}${a.grado ? ' · ' + esc(a.grado) + (a.seccion ? ' ' + esc(a.seccion) : '') : ''}</span>
+    <summary><span class="fh-aula-tit"><span data-tit-aula="${j}">${tituloAula(a, n)}</span>
       <span class="sub">${esc(lugar)}${a.extra ? '' : `${lugar ? ' · ' : ''}${ent(a.est)} estudiantes (censo)`}</span></span>
       <span data-chip-aula="${j}">${CHIP[est]}</span></summary>
     <div class="fh-aula-cuerpo">
@@ -711,6 +712,9 @@ function enlazar() {
   el.addEventListener('input', e => {
     const p = e.target.dataset?.p; if (!p || !F?.editable) return;
     const j = poner(p, e.target.value);
+    // Grado o sección de un aula agregada: su título se actualiza al escribir
+    const m = p.match(/^e\.(\d+)\.(grado|seccion)$/), tit = m && document.querySelector(`[data-tit-aula="${m[1]}"]`);
+    if (tit) tit.innerHTML = tituloAula(aulaExtra(Number(m[1])), nCenso());
     if (j != null) refrescarAula(j);
     cambio();
   });
