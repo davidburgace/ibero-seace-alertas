@@ -9,26 +9,29 @@ const leer = rel => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 const SESION = leer('src/public/sesion.js');
 
 // Ejecuta sesion.js con una red que falla (o responde) y un localStorage dado
-function cargarSesion({ dataset = { roles: 'proveedor,supervisor', sinSenal: '' }, guardado = {}, red = 'falla', online = false } = {}) {
+function cargarSesion({ dataset = { roles: 'proveedor,supervisor', sinSenal: '' }, guardado = {}, red = 'falla', online = false, getSession, setTimeout: st = setTimeout } = {}) {
   const ls = new Map(Object.entries(guardado).map(([k, v]) => [k, JSON.stringify(v)]));
   const fuera = { redirigido: null, alertas: [] };
   const fetchFalso = async url => {
-    if (red === 'falla') throw new TypeError('Failed to fetch');
+    // red 'api': el servidor de la sesión no responde (abre con el usuario recordado) y la API sí
+    if (red === 'api' && !String(url).endsWith('/config')) return { ok: true, status: 200, json: async () => ({ ok: 1 }) };
+    if (red === 'falla' || red === 'api') throw new (vm.runInContext('TypeError', ctx))('Failed to fetch');   // el TypeError de la página
     if (String(url).endsWith('/config')) return { ok: true, json: async () => ({ supabaseUrl: 'https://x.supabase.co', supabaseKey: 'k' }) };
     return { ok: true, status: 200, json: async () => ({ id: 'u-1', email: 'ana@ibero.pe', rol: 'supervisor' }) };
   };
   const window = {
     fetch: fetchFalso,
-    supabase: { createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }), signOut: async () => {} } }) }
+    supabase: { createClient: () => ({ auth: { getSession: getSession || (async () => ({ data: { session: { access_token: 't' } } })), signOut: async () => {} } }) }
   };
   const ctx = {
     window, document: { currentScript: { dataset }, documentElement: { style: {} } },
     location: { origin: 'https://radar.test', href: 'https://radar.test/campo.html', pathname: '/campo.html', search: '', hash: '', replace: u => { fuera.redirigido = u; } },
     localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
-    navigator: { onLine: online }, alert: m => fuera.alertas.push(m), URL, Headers, Request: class {}, console
+    navigator: { onLine: online }, setTimeout: st, clearTimeout, alert: m => fuera.alertas.push(m), URL, Headers, Request: class {}, console
   };
   ctx.globalThis = ctx;
-  vm.runInNewContext(SESION, ctx);
+  vm.createContext(ctx);
+  vm.runInContext(SESION, ctx);
   return { sesion: window.radarSesion, ls, fuera, ctx };
 }
 const RECIENTE = { 'radar:usuario': { id: 'u-1', email: 'ana@ibero.pe', rol: 'supervisor', verificado: Date.now() - 3 * 864e5 }, 'radar:cfg': { supabaseUrl: 'https://x.supabase.co', supabaseKey: 'k' } };
@@ -50,6 +53,33 @@ test('sesión sin señal: no abre si la página no lo permite, si el usuario ven
   await assert.rejects(otroRol.sesion.usuario());
   const nada = cargarSesion();
   await assert.rejects(nada.sesion.usuario());
+});
+
+test('sin señal y con la sesión vencida, la llamada a la API falla como sin señal en vez de quedar esperando', async () => {
+  // supabase-js reintenta renovar el token vencido sin terminar: getSession no responde nunca
+  let pedidas = 0;
+  const colgada = () => { pedidas++; return new Promise(() => {}); };
+  // Sin red: falla de una vez, sin pedir la sesión
+  const sinRed = cargarSesion({ guardado: RECIENTE, getSession: colgada });
+  await sinRed.sesion.usuario();
+  await assert.rejects(sinRed.ctx.window.fetch('/api/campo/proyectos'), e => e.name === 'TypeError' && !e.status);
+  assert.equal(pedidas, 0);
+  // «Con señal» que no responde: espera un poco y falla; las siguientes fallan de una vez
+  const esperas = [];
+  const fantasma = cargarSesion({ guardado: RECIENTE, red: 'api', online: true, getSession: colgada, setTimeout: (fn, ms) => { esperas.push(ms); return setTimeout(fn, 0); } });
+  await fantasma.sesion.usuario();
+  await assert.rejects(fantasma.ctx.window.fetch('/api/campo/proyectos'), { name: 'TypeError' });
+  await assert.rejects(fantasma.ctx.window.fetch('/api/campo/visitas'), { name: 'TypeError' });
+  assert.equal(esperas.length, 1, 'la segunda llamada no vuelve a esperar');
+  assert.ok(esperas[0] >= 5000 && esperas[0] <= 15000);
+  assert.equal(pedidas, 1, 'una sola renovación pendiente para todas las llamadas');
+});
+
+test('con la sesión al día, la llamada a la API sale con el token', async () => {
+  const { sesion, ctx } = cargarSesion({ guardado: RECIENTE, red: 'api', online: true });
+  await sesion.usuario();
+  const r = await ctx.window.fetch('/api/campo/proyectos');
+  assert.equal(r.status, 200);
 });
 
 test('sesión con señal: recuerda al usuario verificado y la configuración; «Salir» lo olvida', async () => {
