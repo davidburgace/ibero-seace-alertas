@@ -66,12 +66,35 @@
   })();
   listo.catch(e => { mostrarPagina(); alert('No se pudo verificar la sesión: ' + e.message); });
 
+  // La sesión para cada llamada. supabase-js renueva el token si venció (dura ~1 hora), y sin señal
+  // esa renovación reintenta sin terminar: la llamada quedaba esperando y la página se colgaba
+  // (no abría la ficha ni subía nada). En las páginas que funcionan sin señal, sin red la llamada falla
+  // de una vez, y si la renovación no responde en ESPERA_SESION ms falla como sin señal (TypeError):
+  // la página usa entonces lo guardado en el equipo. Con señal, la siguiente llamada renueva el token.
+  // Si ya venció una espera y la renovación sigue sin responder, las llamadas de los 30 s siguientes fallan de una vez.
+  const ESPERA_SESION = 8000, ATAJO = 30000;
+  let sesionP = null, colgadaHasta = 0;
+  const sinRed = () => new TypeError('Sin señal: no se pudo renovar la sesión');
+  function sesionActual() {
+    if (!sb) return Promise.resolve(null);
+    if (!sesionP) {
+      colgadaHasta = 0;
+      sesionP = sb.auth.getSession().then(r => r.data.session, () => null).finally(() => { sesionP = null; colgadaHasta = 0; });
+    }
+    if (!SIN_SENAL) return sesionP;
+    if (Date.now() < colgadaHasta) return Promise.reject(sinRed());
+    return new Promise((ok, mal) => {
+      const t = setTimeout(() => { colgadaHasta = Date.now() + ATAJO; mal(sinRed()); }, ESPERA_SESION);
+      sesionP.then(s => { clearTimeout(t); ok(s); });
+    });
+  }
+
   window.fetch = async (input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return fetchOriginal(input, init);
     await listo;
-    // supabase-js renueva el token si venció (sin señal puede fallar: la llamada sale sin token y falla igual)
-    const session = sb ? await sb.auth.getSession().then(r => r.data.session, () => null) : null;
+    if (SIN_SENAL && navigator.onLine === false) throw sinRed();
+    const session = await sesionActual();
     const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
     if (session) headers.set('Authorization', 'Bearer ' + session.access_token);
     const res = await fetchOriginal(input, { ...init, headers });
